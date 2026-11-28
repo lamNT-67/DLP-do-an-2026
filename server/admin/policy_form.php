@@ -7,22 +7,22 @@ $policyId = isset($_GET['id']) ? (int)$_GET['id'] : null;
 $error = '';
 
 $exitPointLabels = [
-    'USB'               => 'USB / Removable Media',
-    'CLIPBOARD'         => 'Clipboard',
-    'BROWSER_CHROME'    => 'Web Upload - Google Chrome',
-    'BROWSER_EDGE'      => 'Web Upload - Microsoft Edge',
-    'BROWSER_FIREFOX'   => 'Web Upload - Mozilla Firefox',
-    'CLIENT_SCP'        => 'CLI - SCP',
-    'CLIENT_SFTP'       => 'CLI - SFTP',
-    'CLIENT_FTP'        => 'CLI - FTP',
-    'CLIENT_WINSCP'     => 'Ứng dụng - WinSCP',
-    'CLIENT_FILEZILLA'  => 'Ứng dụng - FileZilla',
-    'CLIENT_CURL'       => 'CLI - cURL (curl.exe)',
-    'NETWORK_WEB'       => '[Legacy] Network - Web/Cloud',
-    'NETWORK_SCP_SFTP'  => '[Legacy] Network - SCP/SFTP',
-    'NETWORK_FTP'       => '[Legacy] Network - FTP',
-    'RDP'               => 'Remote Desktop (RDP)',
-    'SCREEN_CAPTURE'    => 'Screen Capture (chặn chụp màn hình)',
+    'USB'               => 'USB / Removable Media — quan sát thiết bị, chỉ mô phỏng policy trên thư mục',
+    'CLIPBOARD'         => 'Clipboard Windows — hỗ trợ văn bản và file copy',
+    'BROWSER_CHROME'    => 'Web Upload - Google Chrome — hỗ trợ giới hạn, cần extension',
+    'BROWSER_EDGE'      => 'Web Upload - Microsoft Edge — hỗ trợ giới hạn, cần extension',
+    'BROWSER_FIREFOX'   => 'Web Upload - Mozilla Firefox — có extension mẫu, chưa kết nối policy',
+    'CLIENT_SCP'        => 'CLI - SCP (CLIENT_SCP) — Agent chưa đọc mã này',
+    'CLIENT_SFTP'       => 'CLI - SFTP (CLIENT_SFTP) — Agent chưa đọc mã này',
+    'CLIENT_FTP'        => 'CLI - FTP (CLIENT_FTP) — Agent chưa đọc mã này',
+    'CLIENT_WINSCP'     => 'Ứng dụng - WinSCP (CLIENT_WINSCP) — Agent chưa đọc mã này',
+    'CLIENT_FILEZILLA'  => 'Ứng dụng - FileZilla (CLIENT_FILEZILLA) — Agent chưa đọc mã này',
+    'CLIENT_CURL'       => 'CLI - cURL (curl.exe) — hỗ trợ giới hạn cho upload file HTTP(S)',
+    'NETWORK_WEB'       => '[Legacy đang dùng] Kết nối theo Network Blacklist (NETWORK_WEB)',
+    'NETWORK_SCP_SFTP'  => '[Legacy đang dùng] Tiến trình SCP/SFTP (NETWORK_SCP_SFTP)',
+    'NETWORK_FTP'       => '[Legacy đang dùng] Tiến trình FTP (NETWORK_FTP)',
+    'RDP'               => 'Remote Desktop (RDP) — Agent chưa hỗ trợ mã này',
+    'SCREEN_CAPTURE'    => 'Screen Capture — hỗ trợ giới hạn trên Windows',
 ];
 
 $groups = $pdo->query("SELECT id, name FROM groups ORDER BY name")->fetchAll();
@@ -199,9 +199,10 @@ require_once __DIR__ . '/../includes/layout_header.php';
         <div class="form-group">
             <label>Action</label>
             <select name="action">
-                <option value="BLOCK" <?= $policy['action'] === 'BLOCK' ? 'selected' : '' ?>>BLOCK (chặn thật)</option>
+                <option value="BLOCK" <?= $policy['action'] === 'BLOCK' ? 'selected' : '' ?>>BLOCK (yêu cầu chặn)</option>
                 <option value="REPORT_ONLY" <?= $policy['action'] === 'REPORT_ONLY' ? 'selected' : '' ?>>REPORT_ONLY (chỉ ghi log)</option>
             </select>
+            <p class="hint">Việc thực thi phụ thuộc khả năng của kênh. Xác minh kết quả thực tế trên endpoint.</p>
         </div>
         <div class="form-group" style="padding:14px 16px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:8px;">
             <label for="policy_is_active" style="display:inline-flex; align-items:center; gap:10px; cursor:pointer; font-weight:600;">
@@ -247,8 +248,11 @@ require_once __DIR__ . '/../includes/layout_header.php';
 
     <div class="form-section">
         <h3>Bước 1 — Chọn ứng dụng / kênh truyền cần kiểm soát</h3>
-        <p class="hint">Chrome/Edge/Firefox: cần cài và bật browser extension của Agent; chặn theo File Type mới hỗ trợ một số luồng file-picker, kéo/thả. SCP/SFTP/FTP: hiện cần chạy qua guarded-upload.ps1. WinSCP/FileZilla: đang là kênh policy dự kiến, <strong>chưa có module chặn tự động</strong>. Không có kênh nào được đảm bảo chỉ bằng cách tick checkbox.</p>
-        <p class="hint">CLI - cURL cần chạy Curl Agent trên máy Windows. Agent theo dõi tiến trình curl.exe và kiểm tra các tệp nguồn HTTP(S) nhận diện được. Một phần hoặc toàn bộ dữ liệu có thể đã truyền trước khi Agent tạm dừng tiến trình.</p>
+        <p class="hint">Chrome/Edge cần extension đang bật. Quét nội dung tối đa 2 MiB mỗi file trong các luồng được hỗ trợ, gồm một số luồng chọn file, kéo/thả và fetch với FormData.</p>
+        <p class="hint">Curl Agent managed chỉ kiểm tra upload file HTTP(S) nhận diện được trong phiên Windows tương tác không nâng quyền. Dữ liệu có thể đã truyền một phần hoặc toàn bộ trước khi Agent tạm dừng tiến trình.</p>
+        <p class="hint">Clipboard và Screen Capture cần Agent chạy trong phiên Windows tương tác. Clipboard xử lý sau khi copy, tối đa 20 file mỗi lần. Screen Capture xử lý ảnh trong clipboard và một số phím tắt, thư mục ảnh chụp và công cụ Windows.</p>
+        <p class="hint">Quan sát USB thật chỉ đọc metadata. Policy USB chỉ chạy trong mô phỏng thư mục. Chặn trên thiết bị vật lý và whitelist USB chưa được triển khai trong Agent.</p>
+        <p class="hint"><code>NETWORK_WEB</code> đánh giá đích kết nối theo Network Blacklist. Agent đọc policy và ghi log SCP/SFTP/WinSCP theo <code>NETWORK_SCP_SFTP</code>, còn FTP/FileZilla theo <code>NETWORK_FTP</code>, khi nhận diện được tiến trình. Chặn theo tiến trình có thể xảy ra sau khi đã truyền dữ liệu. BLOCK vô điều kiện có thể chặn cả cổng mặc định, ảnh hưởng đến SSH hoặc phiên truyền hợp lệ.</p>
         <div class="checkbox-list">
             <?php foreach ($exitPointLabels as $value => $label): ?>
             <label>
@@ -262,7 +266,7 @@ require_once __DIR__ . '/../includes/layout_header.php';
 
     <div class="form-section">
         <h3>Bước 2 — Tick File Type cần chặn</h3>
-        <p class="hint">File Type áp dụng cho các kênh truyền file. SCREEN_CAPTURE không phụ thuộc File Type: chọn BLOCK để yêu cầu Agent chặn chụp màn hình.</p>
+        <p class="hint">Cách áp dụng File Type, Content Rules và ngoại lệ phụ thuộc module Agent của từng kênh. Với SCREEN_CAPTURE, Agent chỉ xét Action.</p>
         <?php foreach ($fileTypesByCategory as $category => $items): ?>
         <h4><?= h($category) ?></h4>
         <div class="checkbox-list">
@@ -298,7 +302,7 @@ require_once __DIR__ . '/../includes/layout_header.php';
 
     <div class="form-section">
         <h3>Bước 4 — Ngoại lệ (Allowed Files / Allowed Locations)</h3>
-        <p class="hint">File hoặc đường dẫn nằm trong danh sách này sẽ được bỏ qua, không bị chặn dù policy đang BLOCK.</p>
+        <p class="hint">Ngoại lệ chỉ áp dụng cho policy này trong phạm vi kênh hỗ trợ. Policy khác vẫn có thể chặn cùng file hoặc đích.</p>
         <p class="hint">Với CLI - cURL, nhập đích HTTP(S) theo dạng hostname:cổng, ví dụ upload.example.com:443.</p>
         <div class="form-group">
             <label>Allowed Locations (mỗi dòng 1 đường dẫn hoặc domain/IP)</label>

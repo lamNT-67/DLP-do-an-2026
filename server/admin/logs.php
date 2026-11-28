@@ -56,6 +56,7 @@ require __DIR__ . '/../includes/layout_header.php';
     <option value="">-- Tất cả Exit Point --</option>
     <option value="USB"               <?= $filterExitPoint === 'USB' ? 'selected' : '' ?>>USB / Removable Media</option>
     <option value="CLIPBOARD"         <?= $filterExitPoint === 'CLIPBOARD' ? 'selected' : '' ?>>Clipboard</option>
+    <option value="SCREEN_CAPTURE"    <?= $filterExitPoint === 'SCREEN_CAPTURE' ? 'selected' : '' ?>>Screen Capture</option>
     <option value="BROWSER_CHROME"    <?= $filterExitPoint === 'BROWSER_CHROME' ? 'selected' : '' ?>>Google Chrome</option>
     <option value="BROWSER_EDGE"      <?= $filterExitPoint === 'BROWSER_EDGE' ? 'selected' : '' ?>>Microsoft Edge</option>
     <option value="BROWSER_FIREFOX"   <?= $filterExitPoint === 'BROWSER_FIREFOX' ? 'selected' : '' ?>>Mozilla Firefox</option>

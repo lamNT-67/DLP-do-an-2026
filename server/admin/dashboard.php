@@ -48,8 +48,9 @@ require __DIR__ . '/../includes/layout_header.php';
 
 <?php if ($unassignedCount > 0): ?>
 <div class="card" style="border-left:4px solid #966b00;">
-    <p>Co <strong><?= (int)$unassignedCount ?></strong> thiet bi moi tu dang ky chua duoc gan Group -
-    <a href="devices.php">vao Devices de gan ngay</a> (Policy chi ap dung sau khi da gan Group).</p>
+    <p>Có <strong><?= (int)$unassignedCount ?></strong> thiết bị chưa có Group.
+    <a href="devices.php">Gán Group trong Devices</a> để nhận policy theo Group.
+    Thiết bị chưa có Group vẫn có thể nhận policy đang bật được gán trực tiếp.</p>
 </div>
 <?php endif; ?>
 
