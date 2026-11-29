@@ -29,6 +29,7 @@ _OPEN_REPARSE_POINT = 0x00200000
 _FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
 _FILE_OPEN, _FILE_CREATE, _OPEN_EXISTING = 1, 2, 3
 _OBJ_CASE_INSENSITIVE = 0x0040
+_OBJ_DONT_REPARSE = 0x1000
 _INVALID_HANDLE = ct.c_void_p(-1).value
 _DIR_ATTRIBUTE = stat.FILE_ATTRIBUTE_DIRECTORY
 _REPARSE_ATTRIBUTE = stat.FILE_ATTRIBUTE_REPARSE_POINT
@@ -108,8 +109,8 @@ _nt_create_file = _bind(_ntdll, "NtCreateFile", wt.LONG, ct.POINTER(wt.HANDLE), 
 _to_winerror = _bind(_ntdll, "RtlNtStatusToDosError", wt.ULONG, wt.LONG)
 
 
-def _open_absolute(path, access, flags=0):
-    handle = _create_file(path, access, _SHARE_ALL, None, _OPEN_EXISTING, flags, None)
+def _open_absolute(path, access, flags=0, *, share=_SHARE_ALL):
+    handle = _create_file(path, access, share, None, _OPEN_EXISTING, flags, None)
     if handle == _INVALID_HANDLE:
         raise ct.WinError(ct.get_last_error())
     return handle
@@ -150,7 +151,8 @@ def _is_component(name):
             and not any(character in name for character in "\\/:\0"))
 
 
-def _open_relative(parent, name, access, share, *, directory, create_temporary=False):
+def _open_relative(parent, name, access, share, *, directory, create_temporary=False,
+                   create=False, dont_reparse=False):
     """Open exactly one component, treating a reparse point as the object itself."""
     if not _is_component(name):
         raise ValueError("Dry-run requires a single ordinary path component")
@@ -160,8 +162,11 @@ def _open_relative(parent, name, access, share, *, directory, create_temporary=F
         raise ValueError("Dry-run path component is too long")
     buffer = ct.create_string_buffer(raw_name + b"\0\0")
     native_name = _UnicodeString(len(raw_name), len(raw_name) + 2, ct.cast(buffer, wt.LPWSTR))
+    attributes = _OBJ_CASE_INSENSITIVE if directory else 0
+    if dont_reparse:
+        attributes |= _OBJ_DONT_REPARSE
     attrs = _ObjectAttributes(ct.sizeof(_ObjectAttributes), parent, ct.pointer(native_name),
-                              _OBJ_CASE_INSENSITIVE if directory else 0, None, None)
+                              attributes, None, None)
     flags = _FILE_DIRECTORY_FILE if directory else _FILE_NON_DIRECTORY_FILE
     if create_temporary:
         access |= _DELETE
@@ -169,7 +174,7 @@ def _open_relative(parent, name, access, share, *, directory, create_temporary=F
     handle = wt.HANDLE()
     status = _nt_create_file(ct.byref(handle), access | _SYNCHRONIZE, ct.byref(attrs),
                              ct.byref(_IoStatusBlock()), None, 0, share,
-                             _FILE_CREATE if create_temporary else _FILE_OPEN,
+                             _FILE_CREATE if create or create_temporary else _FILE_OPEN,
                              flags | _FILE_SYNCHRONOUS_IO_NONALERT | _OPEN_REPARSE_POINT, None, 0)
     if status < 0:
         raise ct.WinError(_to_winerror(status))

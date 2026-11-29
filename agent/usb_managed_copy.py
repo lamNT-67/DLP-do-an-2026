@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 import configparser
 import json
 import os
+import signal
 import stat
 
 from content_inspection import inspect_file
@@ -33,18 +34,14 @@ def _policy_evidence(inspection, required_policy_ids):
     }
 
 
-def dry_run_managed_usb_copy(
-    source: str | os.PathLike[str],
-    destination: str | os.PathLike[str],
-    *,
-    get_policy: Callable[[], object],
-) -> dict:
-    """Fetch a policy response and diagnose one source file and USB destination directory."""
+def _fetch_policy(get_policy):
     try:
-        response = get_policy()
+        return get_policy()
     except (OSError, ValueError, KeyError, configparser.Error):
-        response = None
+        return None
 
+
+def _assess_admission(destination, response):
     admission = preflight_usb_destination(destination, response)
     admitted = admission.status is UsbWhitelistStatus.LISTED
     outcome = {
@@ -63,17 +60,30 @@ def dry_run_managed_usb_copy(
         "decision_policy_id": None,
     }
     if not admitted:
-        return outcome
+        return outcome, None
 
     if not isinstance(response, Mapping) or response.get("applicable_policies") is None:
         outcome.update(policy_snapshot="UNAVAILABLE", reason="POLICY_UNAVAILABLE")
-        return outcome
+        return outcome, None
     try:
         policies = parse_applicable_policies(response)
     except ValueError:
         outcome.update(policy_snapshot="INVALID", reason="POLICY_INVALID")
-        return outcome
+        return outcome, None
     outcome["policy_snapshot"] = "VALID"
+    return outcome, get_exit_point_status(policies, "USB")
+
+
+def dry_run_managed_usb_copy(
+    source: str | os.PathLike[str],
+    destination: str | os.PathLike[str],
+    *,
+    get_policy: Callable[[], object],
+) -> dict:
+    """Fetch a policy response and diagnose one source file and USB destination directory."""
+    outcome, status = _assess_admission(destination, _fetch_policy(get_policy))
+    if status is None:
+        return outcome
 
     try:
         source_path = os.fspath(source)
@@ -87,16 +97,21 @@ def dry_run_managed_usb_copy(
     if not stat.S_ISREG(mode):
         outcome["reason"] = "SOURCE_NOT_FILE"
         return outcome
+    return _inspect_request(outcome, status, source_path, destination)
 
-    status = get_exit_point_status(policies, "USB")
+
+def _inspect_request(outcome, status, source_path, destination, *, source_bytes=None):
     required_policy_ids = {
         policy["policy_id"] for policy in status.get("policies", ())
         if policy["action"] == "BLOCK" and policy["content_rules"]
     }
     inspections = []
+    if source_bytes is None:
+        source = {"open_stream": lambda: open(source_path, "rb")}
+    else:
+        source = {"source_bytes": source_bytes}
     winner = inspect_file(
-        source_path, status, destination=os.fspath(destination),
-        open_stream=lambda: open(source_path, "rb"), policy_results=inspections,
+        source_path, status, destination=os.fspath(destination), policy_results=inspections, **source,
     )
     evidence = [_policy_evidence(inspection, required_policy_ids) for inspection in inspections]
     policy_verdict = _policy_evidence(winner, required_policy_ids)
@@ -119,10 +134,29 @@ def main(argv=None):
     parser.add_argument("source", help="Existing source file")
     parser.add_argument("destination", help="Existing Windows destination directory")
     parser.add_argument("--config", required=True, help="Registered agent INI for a fresh policy GET")
+    parser.add_argument("--execute", action="store_true", help="Explicitly perform one managed copy")
     args = parser.parse_args(argv)
-    outcome = dry_run_managed_usb_copy(
-        args.source, args.destination, get_policy=lambda: read_policy_from_config(args.config),
-    )
+
+    def get_policy():
+        return read_policy_from_config(args.config)
+
+    if args.execute:
+        from usb_copy_execution import execute_managed_usb_copy
+
+        cancelled = False
+
+        def request_cancellation(*_):
+            nonlocal cancelled
+            cancelled = True
+
+        previous = signal.signal(signal.SIGINT, request_cancellation)
+        try:
+            outcome = execute_managed_usb_copy(args.source, args.destination, get_policy=get_policy,
+                                               cancelled=lambda: cancelled)
+        finally:
+            signal.signal(signal.SIGINT, previous)
+    else:
+        outcome = dry_run_managed_usb_copy(args.source, args.destination, get_policy=get_policy)
     print(json.dumps(outcome))
 
 

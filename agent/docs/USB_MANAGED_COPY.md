@@ -1,4 +1,4 @@
-# Managed USB copy dry run
+# Managed USB copy
 
 Increment 2A evaluates one explicit request with an existing source file and an existing Windows destination directory. In an authorized Windows lab, run it with a registered agent configuration.
 
@@ -40,6 +40,45 @@ The dry run reads source data as needed and leaves the selected destination cont
 
 Native acceptance remains pending with real USB media on an authorized personal Windows lab. Under a standard user, verify destination preflight and policy fetch, listed and unlisted media, representative allow and refusal results, and preservation of destination contents. Include an unsupported or unreadable source and a destination remount or drive-letter change. Capture Windows and Python versions and the JSON outcomes.
 
-## Proposed Increment 2B
+## Increment 2B execution
 
-After lab acceptance, add execution for a single explicit managed copy. Bind inspection to the exact source bytes used for the copy, revalidate the physical destination and policy at the write boundary, and define collision and interrupted-copy behavior. Report the actual transfer result after observing the operation.
+The command above remains the default dry run. Run the following command only in the authorized personal Windows lab to execute one copy with the source filename in the selected destination directory.
+
+```powershell
+python -B agent/usb_managed_copy.py 'C:\Lab\sample.txt' 'E:\Transfer' --config 'C:\Lab\agent.ini' --execute
+```
+
+Execution applies the same admission and inspection rules using a new request. It binds the destination after initial volume admission and captures the source through a single ordinary file handle with write and delete sharing withheld. A file ID and metadata check bracket the read. The source must be readable even under a ruleless allow or an exception. The immutable snapshot is limited to 16 MiB, and the engine and writer both use those captured bytes. A subsequent source replacement leaves the captured bytes unchanged. The original file remains intact.
+
+The writer supports ordinary drive-qualified local NTFS paths up to 64 components deep. It opens one destination component at a time without following reparse points and retains the directory chain handles with write and delete sharing withheld. The opened volume GUID must match the admitted volume. Before creating a file, it fetches another policy response, repeats whitelist admission, compares the USB policy and whitelist records, and rechecks the volume and directory IDs against the bound handles. Record changes cause refusal, including a change in list order. [Handle-relative open](https://learn.microsoft.com/en-us/windows/win32/api/winternl/nf-winternl-ntcreatefile)
+
+The writer creates a unique `.dlp-usb-*.part` entry relative to the bound directory with exclusive create. Writes use chunks of at most 1 MiB and advance by the number of bytes Windows confirms. It flushes the staging handle, rechecks the destination binding, and publishes by renaming through that file's handle to a single name in the same directory. The rename uses the no-replacement option. Failed operations attempt cleanup through the staging handle only after a handle-relative lookup confirms the staging name still belongs to that same file. Cleanup is confirmed after the handle closes and an anchored lookup finds the staging name absent. [Same-directory rename](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information) · [Handle-based file disposition](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_disposition_info)
+
+| Execution status | Observed outcome |
+|---|---|
+| `DENIED` | Admission, policy evaluation, or the pre-write identity check refused the request. Zero destination writes. |
+| `FAILED` | An operational error or cancellation stopped execution before confirmed staging creation. |
+| `TRANSFERRED` | Windows confirmed all writes, a flush, and no-replacement publication. |
+| `INCOMPLETE` | Staging began, publication did not complete, and staging removal was confirmed. Includes filename collisions, a mid-operation cancellation, and write or flush failures with confirmed cleanup. |
+| `CLEANUP_UNCONFIRMED` | Execution could not confirm staging absence, staging removal, or handle closure. The `publication` field states what is known about the final entry. |
+
+`bytes_staged` counts acknowledged writes. `bytes_transferred` is the published byte count on confirmed publication, zero when publication is known to have failed, or null when publication is uncertain. `source_sha256` identifies the immutable snapshot. It supports later comparison with the destination and is independent of destination read-back. The JSON includes the initial assessment and the write-boundary admission when reached. The command exits with code 0 after producing a structured result. Callers should read `status` and `publication`.
+
+Execution attempts every owned directory close and records failures separately in `cleanup_errors`, with Windows error codes where available. An unconfirmed directory teardown preserves the original operation `reason`, `windows_error`, `publication`, and byte counts. For example, a confirmed publication followed by a failed directory close retains `publication=CONFIRMED` and its transferred-byte count with `status=CLEANUP_UNCONFIRMED`.
+
+### Execution limits
+
+The selection becomes bound when the directory handles are opened. Policy can change after the last fetch, and drive mappings can change after a check. Even in that interval, the staging and rename operations remain bound to the original directory. A detach or I/O error can leave publication or cleanup unconfirmed. Flush and publication acknowledgments are the observed operating system results. Power loss, process termination, and media failure can leave a staging file. Automatic recovery of leftovers is outside this increment.
+
+Ctrl+C requests cancellation between synchronous operations. It can take effect after an in-flight policy or Windows call returns. The writer covers the explicit command. Explorer, other application writes, non-NTFS media, and paths through junctions or mounted folders are outside its execution scope. Media serials still serve as administrative identifiers.
+
+### Native acceptance checklist
+
+- On an authorized personal Windows lab under a standard user, confirm both policy fetches, storage-provider access, stable USB volume and directory IDs, and normal filesystem write and rename permissions.
+- Use disposable NTFS USB media and synthetic files. Verify a clean copy and a REPORT_ONLY copy by checking output bytes and SHA-256. Verify BLOCK, incomplete inspection, unlisted media, and policy revocation produce no destination changes.
+- Exercise reinsertion under another letter, junction rejection, an existing final filename, cancellation, and a device disconnect during staging. Check that unrelated entries and source files survive and compare any remaining staging entry with the JSON publication and cleanup evidence.
+- Record Windows and Python versions, media layout, account privilege level, test commands, structured results, and observed filesystem contents.
+
+### Increment 3 reporting boundary
+
+Consume the structured execution result after the local operation. Map confirmed publication and policy denial to truthful server events, retain operational and unconfirmed outcomes as separate evidence, and record delivery acknowledgment independently from the transfer result.

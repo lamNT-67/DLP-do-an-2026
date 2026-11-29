@@ -753,7 +753,8 @@ def _verdict_for_violation(action):
 
 
 def inspect_file(path, status=None, rules=None, file_types=None, destination=None, *,
-                 enforce_file_scope=False, file_name=None, open_stream=None, policy_results=None):
+                 enforce_file_scope=False, file_name=None, open_stream=None, policy_results=None,
+                 source_bytes=None):
     """Kiểm tra 1 file trước khi cho phép nó đi qua exit point.
 
     path        : đường dẫn file cần kiểm tra
@@ -766,11 +767,14 @@ def inspect_file(path, status=None, rules=None, file_types=None, destination=Non
     open_stream : optional context manager factory for an already-confined binary
                   stream. When supplied, path is used only as policy/report metadata.
     policy_results : optional list to collect each attributed policy result.
+    source_bytes : optional immutable source snapshot. The path is metadata in this mode.
 
     Trả về dict, trong đó 'verdict' là ALLOW | LOG | BLOCK.
     Agent tự đổi verdict BLOCK thành action_taken của kênh mình
     (USB -> BLOCKED_DELETE, SCP/SFTP -> BLOCKED_KILL, Web -> BLOCKED_FIREWALL).
     """
+    if source_bytes is not None and (not isinstance(source_bytes, bytes) or open_stream is not None):
+        raise ValueError("Provide an immutable byte snapshot or an open stream")
     started = time.perf_counter()
     if status is None:
         status = {"is_governed": True, "effective_action": "BLOCK",
@@ -779,6 +783,10 @@ def inspect_file(path, status=None, rules=None, file_types=None, destination=Non
 
     @lru_cache(maxsize=1)
     def read():
+        if source_bytes is not None:
+            size = len(source_bytes)
+            digest = hashlib.sha256(source_bytes).hexdigest() if size <= MAX_HASH_BYTES else None
+            return size, _read_stream(io.BytesIO(source_bytes), size), digest
         if open_stream is not None:
             with open_stream() as stream:
                 size = os.fstat(stream.fileno()).st_size
