@@ -41,8 +41,10 @@ class PolicyClient:
                                  headers=self._headers(), timeout=DEFAULT_TIMEOUT)
             resp.raise_for_status()
             return resp.json()
-        except requests.RequestException as e:
-            print(f"[policy_client] Loi lay policy: {e}")
+        except requests.RequestException as error:
+            response = getattr(error, "response", None)
+            detail = f" (HTTP {response.status_code})" if response is not None else ""
+            print(f"[policy_client] Loi lay policy{detail}.")
             return None
 
     def send_heartbeat(self, agent_version="1.0.0"):
@@ -56,11 +58,12 @@ class PolicyClient:
             print(f"[policy_client] Loi heartbeat: {e}")
             return False
 
-    def send_report(self, event, *, require_ack=False):
+    def send_report(self, event, *, require_ack=False, allow_redirects=True):
         """Return a validated server log ID or None in acknowledgment mode."""
         url = f"{self.server_url}/agent_report.php"
         try:
-            resp = requests.post(url, json=event, headers=self._headers(), timeout=DEFAULT_TIMEOUT)
+            resp = requests.post(url, json=event, headers=self._headers(), timeout=DEFAULT_TIMEOUT,
+                                 allow_redirects=allow_redirects)
             resp.raise_for_status()
             if not require_ack:
                 return True

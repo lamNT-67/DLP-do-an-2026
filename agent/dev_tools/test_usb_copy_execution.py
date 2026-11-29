@@ -20,6 +20,7 @@ import content_inspection
 import usb_copy_execution as execution
 import usb_managed_copy
 import usb_preflight
+import usb_copy_reporting
 from usb_identity import UsbDeviceIdentity
 
 if sys.platform == "win32":
@@ -535,10 +536,14 @@ class UsbCopyExecutionTests(unittest.TestCase):
         self.assertIs(json.loads(output.getvalue())["dry_run"], True)
         self.assert_empty_destination()
         output = io.StringIO()
-        with patch.object(usb_managed_copy, "read_policy_from_config", return_value=self.request), \
-                redirect_stdout(output):
+        client = Mock()
+        client.get_policy.return_value = self.request
+        with (patch.object(usb_managed_copy, "policy_client_from_config", return_value=client),
+              patch.object(usb_copy_reporting, "report_managed_usb_copy", return_value={}) as report,
+              redirect_stdout(output)):
             usb_managed_copy.main([*args, "--execute"])
         self.assert_transferred(json.loads(output.getvalue()), self.data)
+        report.assert_called_once()
 
     def test_shared_create_and_open_preserve_legacy_fixture_cleanup(self):
         with patch.object(storage.native, "local_fixture_volume", return_value=self.volume):

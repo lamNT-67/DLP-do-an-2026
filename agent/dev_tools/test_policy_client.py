@@ -1,4 +1,4 @@
-"""Verify enrollment handles HTTP responses without resending the enrollment key."""
+"""Verify enrollment and strict report acknowledgment handling with mocked HTTP."""
 
 import json
 import sys
@@ -95,6 +95,86 @@ class EnrollmentClientTests(unittest.TestCase):
                 self.assertEqual(client.api_token, "")
                 self.assertIn(diagnostic, output.getvalue())
                 self.assertNotIn(ENROLLMENT_KEY, output.getvalue())
+
+
+class ReportAcknowledgmentTests(unittest.TestCase):
+    def test_strict_ack_requires_http_201_and_positive_integer_id(self):
+        client = PolicyClient(API, "LAB", "synthetic-token")
+        event = {"hostname": "LAB", "exit_point_type": "USB", "action_taken": "ALLOWED"}
+        valid = b'{"status":"ok","id":42}'
+        for status, content, expected in (
+            (201, valid, 42),
+            (200, valid, None),
+            (202, valid, None),
+            (403, valid, None),
+            (503, valid, None),
+            (201, b"invalid JSON", None),
+            (201, b'["ok",42]', None),
+            (201, b'{"status":"error","id":42}', None),
+            (201, b'{"status":"ok"}', None),
+            (201, b'{"status":"ok","id":true}', None),
+            (201, b'{"status":"ok","id":"42"}', None),
+            (201, b'{"status":"ok","id":42.0}', None),
+            (201, b'{"status":"ok","id":0}', None),
+            (201, b'{"status":"ok","id":-1}', None),
+        ):
+            with self.subTest(status=status, content=content):
+                response = requests.Response()
+                response.url = f"{API}/agent_report.php"
+                response.status_code = status
+                response._content = content
+                response._content_consumed = True
+                with mock_http_adapter(response) as send:
+                    self.assertEqual(client.send_report(event, require_ack=True), expected)
+                send.assert_called_once()
+                request = send.call_args.args[0]
+                self.assertEqual((request.method, request.url), ("POST", response.url))
+                self.assertEqual(json.loads(request.body), event)
+
+    def test_strict_ack_with_redirects_disabled_submits_once(self):
+        client = PolicyClient(API, "LAB", "synthetic-token")
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status=status):
+                response = requests.Response()
+                response.url = f"{API}/agent_report.php"
+                response.status_code = status
+                response.headers["Location"] = f"{API}/other"
+                response._content = b'{"status":"ok","id":42}'
+                response._content_consumed = True
+                with mock_http_adapter(response) as send:
+                    self.assertIsNone(client.send_report(
+                        {"hostname": "LAB"}, require_ack=True, allow_redirects=False,
+                    ))
+                send.assert_called_once()
+                self.assertEqual(send.call_args.args[0].url, response.url)
+
+    def test_strict_ack_timeout_emits_no_request_details_or_retry(self):
+        client = PolicyClient(API, "LAB", "synthetic-token")
+        with (patch.object(requests.adapters.HTTPAdapter, "send",
+                           side_effect=requests.ReadTimeout("synthetic-token")) as send,
+              redirect_stdout(StringIO()) as output):
+            self.assertIsNone(client.send_report({"hostname": "LAB"}, require_ack=True))
+        send.assert_called_once()
+        self.assertEqual(output.getvalue(), "")
+
+    def test_legacy_report_still_accepts_http_200_without_a_log_id(self):
+        client = PolicyClient(API, "LAB", "synthetic-token")
+        response = Mock(status_code=200)
+        with patch("policy_client.requests.post", return_value=response) as post:
+            self.assertIs(client.send_report({"hostname": "LAB"}), True)
+        self.assertTrue(post.call_args.kwargs["allow_redirects"])
+        response.json.assert_not_called()
+
+
+class PolicyFetchDiagnosticsTests(unittest.TestCase):
+    def test_fetch_error_omits_url_and_response_details(self):
+        client = PolicyClient(API, "LAB", "synthetic-token")
+        with (patch("policy_client.requests.get", side_effect=requests.ConnectionError(
+                    f"{API}/agent_policy.php?token=synthetic-token")), redirect_stdout(StringIO()) as output):
+            self.assertIsNone(client.get_policy())
+        self.assertNotIn("synthetic-token", output.getvalue())
+        self.assertNotIn(API, output.getvalue())
+        self.assertEqual(output.getvalue().strip(), "[policy_client] Loi lay policy.")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,8 @@
 import argparse
 from collections.abc import Callable, Mapping
 import configparser
+from contextlib import redirect_stdout
+import io
 import json
 import os
 import signal
@@ -11,7 +13,7 @@ import stat
 from content_inspection import inspect_file
 from policy_utils import get_exit_point_status, parse_applicable_policies
 from usb_identity import UsbWhitelistStatus
-from usb_preflight import preflight_usb_destination, read_policy_from_config
+from usb_preflight import policy_client_from_config, preflight_usb_destination, read_policy_from_config
 
 
 _INSPECTION_SHORTCUTS = {"ALLOWED_FILE", "ALLOWED_LOCATION", "FILE_TYPE_BLOCKED", "OUT_OF_SCOPE"}
@@ -142,6 +144,19 @@ def main(argv=None):
 
     if args.execute:
         from usb_copy_execution import execute_managed_usb_copy
+        from usb_copy_reporting import report_managed_usb_copy
+
+        try:
+            client = policy_client_from_config(args.config)
+        except (OSError, ValueError, KeyError, configparser.Error):
+            client = None
+
+        def get_execution_policy():
+            if client is None:
+                return None
+            # The legacy client's error text may contain connection details.
+            with redirect_stdout(io.StringIO()):
+                return client.get_policy()
 
         cancelled = False
 
@@ -151,8 +166,11 @@ def main(argv=None):
 
         previous = signal.signal(signal.SIGINT, request_cancellation)
         try:
-            outcome = execute_managed_usb_copy(args.source, args.destination, get_policy=get_policy,
+            outcome = execute_managed_usb_copy(args.source, args.destination, get_policy=get_execution_policy,
                                                cancelled=lambda: cancelled)
+            reporting = report_managed_usb_copy(outcome, client, source=args.source,
+                                                destination=args.destination)
+            outcome = {**outcome, "reporting": reporting}
         finally:
             signal.signal(signal.SIGINT, previous)
     else:

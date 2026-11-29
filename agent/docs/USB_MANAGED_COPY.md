@@ -30,7 +30,7 @@ The existing USB policy engine evaluates each applicable policy with its own con
 
 The dry-run coverage requirement applies independently to a BLOCK policy that has content rules and reaches the content inspection path. Explicit file and location exceptions and conclusive file-type or ruleless outcomes retain their engine verdicts. When the engine exits early, its coverage can be `PARTIAL` with stages marked `NOT_RUN`. The `requires_full_inspection` field describes whether that coverage matters to the dry-run gate. REPORT_ONLY inspection remains advisory.
 
-`admission` records device membership and its diagnostic. `policy_verdict` contains the engine's winning result, while `policy_evidence` lists each USB policy's original reason, verdict, matched rule IDs, detection status, confidence when a rule matched, and coverage by stage. A content match can coexist with incomplete coverage. `decision_policy_id` identifies the policy responsible for the dry-run decision and can differ from the engine winner. The command emits dry-run evidence to standard output and leaves transfer and enforcement reporting to the eventual execution path.
+`admission` records device membership and its diagnostic. `policy_verdict` contains the engine's winning result, while `policy_evidence` lists each USB policy's original reason, verdict, matched rule IDs, detection status, confidence when a rule matched, and coverage by stage. A content match can coexist with incomplete coverage. `decision_policy_id` identifies the policy responsible for the dry-run decision and can differ from the engine winner. The command emits dry-run evidence to standard output. The execution journal and transfer reports require `--execute`.
 
 ## Limitations and lab acceptance
 
@@ -72,13 +72,41 @@ The selection becomes bound when the directory handles are opened. Policy can ch
 
 Ctrl+C requests cancellation between synchronous operations. It can take effect after an in-flight policy or Windows call returns. The writer covers the explicit command. Explorer, other application writes, non-NTFS media, and paths through junctions or mounted folders are outside its execution scope. Media serials still serve as administrative identifiers.
 
+## Increment 3 reporting
+
+After execution and handle teardown, the command audits the observed outcome and makes at most one eligible POST to `agent_report.php` with exit point `USB`. One registered configuration supplies the client for both fresh policy reads and reporting. The command adds a `reporting` object to the result. The execution fields retain their original meanings.
+
+| Execution evidence | Server action |
+|---|---|
+| Definitive `UNLISTED` refusal with zero destination writes | `BLOCKED_TRANSFER` with a null policy ID and no matched rules. A write-boundary refusal uses the fresh admission. |
+| Definitive policy refusal with zero destination writes | `BLOCKED_TRANSFER` for a confirmed content match, an explicit file-type block, or an unconditional USB policy block. Use the deciding policy and its matched rules. |
+| Confirmed publication with original `ALLOW` verdict | `ALLOWED`. A valid ungoverned result has a null policy ID. |
+| Confirmed publication with original `LOG` verdict | `LOGGED` with the winning policy and its matched rules. This includes report-only and low-confidence detections that permit transfer. |
+| `CLEANUP_UNCONFIRMED` | Confirmed publication keeps its transfer action. Confirmed pre-write refusals keep their refusal action. Cleanup evidence remains local. Uncertain publication stays local. |
+| Incomplete required inspection, engine refusal due solely to uninspectable content, unknown identity, unavailable or changed policy data, operational failure, or incomplete transfer | Local diagnostics only. |
+| Managed-copy dry run | JSON diagnostics on standard output. |
+
+### Local journal and delivery
+
+Windows stores `execution.jsonl` and `delivery.jsonl` in `%LOCALAPPDATA%\DLP\usb-audit` for the current user. The journal requires an ordinary profile on a verified fixed, non-USB NTFS system volume. The command holds directory handles during each append, rejects reparse points and multiply linked files, and writes through the validated append-only file handle. Before creating a journal entry or appending to it, the command verifies overlap by filesystem identity, including when a path uses a short name. It uses source metadata for this check. Overlap, unresolved identities, and journal write failures leave the affected `local_audit` or `delivery_audit` status `UNCONFIRMED`. The copy and any eligible submission retain their own outcomes.
+
+The execution record contains an event UUID, UTC timestamp, actual status and reason, admission results, the deciding policy and matched rules where applicable, the original verdict and per-policy inspection coverage, snapshot SHA-256, acknowledged staging and published bytes, publication and cleanup state, and available Windows error codes. A generated staging filename can identify an unresolved staging entry. The delivery record uses the same event UUID and includes the server log ID after acknowledgment. The records omit source and destination paths, USB serials, file content, rule patterns, credentials, API tokens, and raw policy or response bodies.
+
+`ACKNOWLEDGED` requires HTTP 201 with `status: "ok"` and a positive integer log ID. An HTTP error, malformed acknowledgment, or timeout leaves delivery `UNACKNOWLEDGED`. A lost response can leave an already stored server row. The command disables report redirects and performs one submission attempt, with no automatic retries or journal replay. Other delivery states include `LOCAL_ONLY` for outcomes with no truthful server action, `NOT_CONFIGURED` for an eligible result without a configured client, and `NOT_REPRESENTABLE` when the matched rule IDs exceed the API's 255-character limit. In the last case the complete rule IDs remain in the local event.
+
+The POST sends the registered hostname, original policy attribution, matched rules and available confidence, timestamp, source snapshot hash when available, and the fixed destination label `Managed USB copy`. The current API stores the USB action and supported metadata. Its schema leaves the local UUID, reason, coverage, byte counts, publication, and cleanup evidence on the endpoint.
+
+### Admin Logs and Wazuh
+
+Admin Logs supports USB and action filters, resolves stored rule IDs to names, and displays the fixed destination label. The server stores an accepted report and, when Wazuh is configured, inserts its outbox entry in the same transaction. The existing worker forwards the stored log ID, USB action, and server metadata. These paths were checked in source. Receiver ingestion and any alert rules require native lab verification. [Report endpoint](../../server/api/agent_report.php) · [Admin Logs](../../server/admin/logs.php) · [Wazuh configuration](../../server/docs/WAZUH_CONFIGURATION.md)
+
 ### Native acceptance checklist
 
-- On an authorized personal Windows lab under a standard user, confirm both policy fetches, storage-provider access, stable USB volume and directory IDs, and normal filesystem write and rename permissions.
-- Use disposable NTFS USB media and synthetic files. Verify a clean copy and a REPORT_ONLY copy by checking output bytes and SHA-256. Verify BLOCK, incomplete inspection, unlisted media, and policy revocation produce no destination changes.
-- Exercise reinsertion under another letter, junction rejection, an existing final filename, cancellation, and a device disconnect during staging. Check that unrelated entries and source files survive and compare any remaining staging entry with the JSON publication and cleanup evidence.
-- Record Windows and Python versions, media layout, account privilege level, test commands, structured results, and observed filesystem contents.
+1. Use an authorized personal Windows lab with a standard user, a registered agent and lab server, and disposable NTFS USB media. Confirm both policy GETs, storage-provider access, stable volume and directory IDs, destination write and rename permissions, and local journal permissions.
+2. Send synthetic clean and report-only files. Compare source and published bytes and SHA-256. Confirm `ALLOWED` and `LOGGED` on the server and correlate each delivery record with its returned log ID.
+3. Verify unlisted media and definitive policy blocks leave the destination unchanged and produce `BLOCKED_TRANSFER`. Confirm whitelist refusals have null policy IDs and empty rule lists. Test incomplete coverage, unavailable policy and identity, and dry runs for the expected local or standard-output diagnostics.
+4. Exercise drive-letter changes, a reparse point, a filename collision, cancellation, and a device disconnect. Check source and unrelated files, any staging entries, and the reported publication and cleanup state. An uncertain publication must produce no success row.
+5. With policy GETs available, exercise an unavailable report endpoint or a lost acknowledgment. Verify the original transfer outcome, one attempted POST, and `UNACKNOWLEDGED` delivery. Confirm an acknowledged USB row in Admin Logs and, with Wazuh enabled, match its log ID in the outbox and at the receiver. A TCP send timestamp confirms the sender's write. Confirm receipt and any expected alert at Wazuh itself.
+6. Record Windows and Python versions, media layout, account privilege level, test commands, structured results, observed filesystem contents, server log IDs, and available receiver evidence.
 
-### Increment 3 reporting boundary
-
-Consume the structured execution result after the local operation. Map confirmed publication and policy denial to truthful server events, retain operational and unconfirmed outcomes as separate evidence, and record delivery acknowledgment independently from the transfer result.
+Native physical-device and server-to-Wazuh acceptance remain open. Per-user journals are local diagnostic evidence and rely on the integrity of that user's profile. A process crash or audit write failure can leave a missing or partial record. Operator reconciliation uses the available filesystem, local receipts, and server evidence. Execution limits, including the 16 MiB source limit, NTFS-only binding, administrative serial identity, and explicit-request scope, still apply.

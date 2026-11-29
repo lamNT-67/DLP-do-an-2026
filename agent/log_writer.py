@@ -48,17 +48,25 @@ def _now_iso():
 
 
 def _append_json(path, record, *, durable):
-    line = json.dumps(record, ensure_ascii=False) + os.linesep
-    data = line.encode("utf-8", errors="backslashreplace")
+    data = _json_line(record)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = _open_append(path)
     try:
-        if os.write(fd, data) != len(data):
-            raise OSError("Incomplete log write")
-        if durable:
-            os.fsync(fd)
+        _write_line(fd, data, durable=durable)
     finally:
         os.close(fd)
+
+
+def _json_line(record):
+    line = json.dumps(record, ensure_ascii=False) + os.linesep
+    return line.encode("utf-8", errors="backslashreplace")
+
+
+def _write_line(fd, data, *, durable):
+    if os.write(fd, data) != len(data):
+        raise OSError("Incomplete log write")
+    if durable:
+        os.fsync(fd)
 
 
 def write_log_event(hostname, agent_module, exit_point_type, event_type, policy_state,
@@ -88,11 +96,24 @@ def write_curl_delivery_status(event_id, status, *, server_log_id=None):
     _write_delivery_status(CURL_DELIVERY_FILE, event_id, status, server_log_id)
 
 
+def write_usb_execution_event(fd, event):
+    _write_line(fd, _json_line(event), durable=True)
+
+
+def write_usb_delivery_status(fd, event_id, status, *, server_log_id=None):
+    record = _delivery_record(event_id, status, server_log_id)
+    _write_line(fd, _json_line(record), durable=True)
+
+
 def _write_delivery_status(path, event_id, status, server_log_id):
+    _append_json(path, _delivery_record(event_id, status, server_log_id), durable=True)
+
+
+def _delivery_record(event_id, status, server_log_id):
     record = {
         "timestamp": _now_iso(), "event_id": event_id, "status": status,
         "reported_to_server": status == "ACKNOWLEDGED",
     }
     if server_log_id is not None:
         record["server_log_id"] = server_log_id
-    _append_json(path, record, durable=True)
+    return record

@@ -279,8 +279,8 @@ def preflight_usb_destination(destination: str | os.PathLike[str],
     return UsbDestinationPreflight(classify_usb_whitelist(None, None, policy_response), diagnostic=diagnostic)
 
 
-def read_policy_from_config(config_path):
-    """Fetch one policy response using a registered agent configuration."""
+def policy_client_from_config(config_path):
+    """Load the existing client settings from a registered agent configuration."""
     from policy_client import PolicyClient
 
     config = configparser.ConfigParser(interpolation=None)
@@ -290,8 +290,13 @@ def read_policy_from_config(config_path):
     settings = [agent[key].strip() for key in ("server_url", "hostname", "api_token")]
     if not all(settings):
         raise ValueError("Incomplete agent configuration")
+    return PolicyClient(*settings)
+
+
+def read_policy_from_config(config_path):
+    """Fetch one policy response using a registered agent configuration."""
     with redirect_stdout(sys.stderr):
-        return PolicyClient(*settings).get_policy()
+        return policy_client_from_config(config_path).get_policy()
 
 
 def main(argv=None):
