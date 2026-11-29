@@ -77,6 +77,8 @@ Bộ cài đăng ký Curl Agent để chạy khi người dùng đăng nhập t�
 
 Công cụ chẩn đoán đọc metadata của thư mục đích và kiểm tra serial của thiết bị USB theo whitelist. [Cách chạy, quyền truy cập và kiểm thử](docs/USB_PREFLIGHT.md)
 
+Chế độ mô phỏng đánh giá yêu cầu sao chép tệp theo whitelist và policy nội dung USB. [Cách chạy và đọc kết quả mô phỏng](docs/USB_MANAGED_COPY.md)
+
 5. Các chức năng của Agent
 
  Chặn truy cập web: Luật tường lửa Windows chặn domain/IP 

@@ -298,7 +298,7 @@ class UsbPreflightTests(unittest.TestCase):
 
     def test_cli_diagnostics_without_config_do_not_fetch_policy(self):
         output = io.StringIO()
-        with patch.object(usb, "_read_policy") as load_policy, redirect_stdout(output):
+        with patch.object(usb, "read_policy_from_config") as load_policy, redirect_stdout(output):
             usb.main([DESTINATION])
         load_policy.assert_not_called()
         self.assertEqual(json.loads(output.getvalue()), {

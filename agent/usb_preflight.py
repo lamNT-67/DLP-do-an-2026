@@ -279,7 +279,8 @@ def preflight_usb_destination(destination: str | os.PathLike[str],
     return UsbDestinationPreflight(classify_usb_whitelist(None, None, policy_response), diagnostic=diagnostic)
 
 
-def _read_policy(config_path):
+def read_policy_from_config(config_path):
+    """Fetch one policy response using a registered agent configuration."""
     from policy_client import PolicyClient
 
     config = configparser.ConfigParser(interpolation=None)
@@ -301,7 +302,7 @@ def main(argv=None):
     policy_response = None
     if args.config:
         try:
-            policy_response = _read_policy(args.config)
+            policy_response = read_policy_from_config(args.config)
         except (OSError, KeyError, ValueError, configparser.Error):
             parser.error("Cannot read registered agent configuration or policy response.")
     result = preflight_usb_destination(args.destination, policy_response)

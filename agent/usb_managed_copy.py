@@ -1,0 +1,130 @@
+"""Evaluate an explicit managed USB copy request without writing a destination."""
+
+import argparse
+from collections.abc import Callable, Mapping
+import configparser
+import json
+import os
+import stat
+
+from content_inspection import inspect_file
+from policy_utils import get_exit_point_status, parse_applicable_policies
+from usb_identity import UsbWhitelistStatus
+from usb_preflight import preflight_usb_destination, read_policy_from_config
+
+
+_INSPECTION_SHORTCUTS = {"ALLOWED_FILE", "ALLOWED_LOCATION", "FILE_TYPE_BLOCKED", "OUT_OF_SCOPE"}
+
+
+def _policy_evidence(inspection, required_policy_ids):
+    policy_id = inspection.get("policy_id")
+    matched = bool(inspection["matched_rule_ids"])
+    return {
+        "policy_id": policy_id,
+        **{field: inspection[field] for field in (
+            "policy_action", "verdict", "reason", "matched_rule_ids", "inspected",
+            "inspection_coverage", "inspection_stages",
+        )},
+        "content_detected": matched,
+        "confidence_level": inspection["confidence_level"] if matched else None,
+        "requires_full_inspection": (
+            policy_id in required_policy_ids and inspection["reason"] not in _INSPECTION_SHORTCUTS
+        ),
+    }
+
+
+def dry_run_managed_usb_copy(
+    source: str | os.PathLike[str],
+    destination: str | os.PathLike[str],
+    *,
+    get_policy: Callable[[], object],
+) -> dict:
+    """Fetch a policy response and diagnose one source file and USB destination directory."""
+    try:
+        response = get_policy()
+    except (OSError, ValueError, KeyError, configparser.Error):
+        response = None
+
+    admission = preflight_usb_destination(destination, response)
+    admitted = admission.status is UsbWhitelistStatus.LISTED
+    outcome = {
+        "dry_run": True,
+        "admission": {
+            "admitted": admitted,
+            "status": admission.status.value,
+            "volume_id": admission.volume_id,
+            "diagnostic": admission.diagnostic,
+        },
+        "policy_snapshot": "NOT_EVALUATED",
+        "policy_verdict": None,
+        "policy_evidence": [],
+        "decision": "WOULD_DENY",
+        "reason": admission.status.value,
+        "decision_policy_id": None,
+    }
+    if not admitted:
+        return outcome
+
+    if not isinstance(response, Mapping) or response.get("applicable_policies") is None:
+        outcome.update(policy_snapshot="UNAVAILABLE", reason="POLICY_UNAVAILABLE")
+        return outcome
+    try:
+        policies = parse_applicable_policies(response)
+    except ValueError:
+        outcome.update(policy_snapshot="INVALID", reason="POLICY_INVALID")
+        return outcome
+    outcome["policy_snapshot"] = "VALID"
+
+    try:
+        source_path = os.fspath(source)
+        if not isinstance(source_path, str) or not source_path:
+            raise ValueError("Expected a source path")
+        source_path = os.path.abspath(source_path)
+        mode = os.stat(source_path).st_mode
+    except (OSError, TypeError, ValueError):
+        outcome["reason"] = "SOURCE_UNAVAILABLE"
+        return outcome
+    if not stat.S_ISREG(mode):
+        outcome["reason"] = "SOURCE_NOT_FILE"
+        return outcome
+
+    status = get_exit_point_status(policies, "USB")
+    required_policy_ids = {
+        policy["policy_id"] for policy in status.get("policies", ())
+        if policy["action"] == "BLOCK" and policy["content_rules"]
+    }
+    inspections = []
+    winner = inspect_file(
+        source_path, status, destination=os.fspath(destination),
+        open_stream=lambda: open(source_path, "rb"), policy_results=inspections,
+    )
+    evidence = [_policy_evidence(inspection, required_policy_ids) for inspection in inspections]
+    policy_verdict = _policy_evidence(winner, required_policy_ids)
+    incomplete = next((item for item in evidence if item["requires_full_inspection"]
+                       and item["inspection_coverage"] != "FULL"), None)
+    outcome.update(policy_verdict=policy_verdict, policy_evidence=evidence)
+
+    if policy_verdict["verdict"] == "BLOCK":
+        outcome.update(reason="POLICY_BLOCK", decision_policy_id=policy_verdict["policy_id"])
+    elif incomplete is not None:
+        outcome.update(reason="REQUIRED_INSPECTION_INCOMPLETE", decision_policy_id=incomplete["policy_id"])
+    else:
+        outcome.update(decision="WOULD_ALLOW", reason="POLICY_PERMITS",
+                       decision_policy_id=policy_verdict["policy_id"])
+    return outcome
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", help="Existing source file")
+    parser.add_argument("destination", help="Existing Windows destination directory")
+    parser.add_argument("--config", required=True, help="Registered agent INI for a fresh policy GET")
+    args = parser.parse_args(argv)
+    outcome = dry_run_managed_usb_copy(
+        args.source, args.destination, get_policy=lambda: read_policy_from_config(args.config),
+    )
+    print(json.dumps(outcome))
+
+
+if __name__ == "__main__":
+    main()

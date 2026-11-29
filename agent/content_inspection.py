@@ -753,7 +753,7 @@ def _verdict_for_violation(action):
 
 
 def inspect_file(path, status=None, rules=None, file_types=None, destination=None, *,
-                 enforce_file_scope=False, file_name=None, open_stream=None):
+                 enforce_file_scope=False, file_name=None, open_stream=None, policy_results=None):
     """Kiểm tra 1 file trước khi cho phép nó đi qua exit point.
 
     path        : đường dẫn file cần kiểm tra
@@ -765,6 +765,7 @@ def inspect_file(path, status=None, rules=None, file_types=None, destination=Non
     file_name : tên file gốc nếu path trỏ đến bản sao tạm
     open_stream : optional context manager factory for an already-confined binary
                   stream. When supplied, path is used only as policy/report metadata.
+    policy_results : optional list to collect each attributed policy result.
 
     Trả về dict, trong đó 'verdict' là ALLOW | LOG | BLOCK.
     Agent tự đổi verdict BLOCK thành action_taken của kênh mình
@@ -794,7 +795,8 @@ def inspect_file(path, status=None, rules=None, file_types=None, destination=Non
         return size, _read_file(path, size), sha256_file(path)
 
     return evaluate_policies(status, lambda current: _inspect_file_policy(
-        path, current, rules, file_types, destination, enforce_file_scope, file_name, started, read))
+        path, current, rules, file_types, destination, enforce_file_scope, file_name, started, read),
+        policy_results=policy_results)
 
 
 def _extraction_coverage(ftype, text, encrypted, notes):
