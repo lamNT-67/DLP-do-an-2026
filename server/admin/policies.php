@@ -3,6 +3,14 @@ require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/helpers.php';
 
+$canEditPolicy = admin_can('policies', 'edit');
+
+// auth.php rejects all mutation requests without edit permission.
+if (!$canEditPolicy && (isset($_GET['toggle']) || isset($_GET['delete']))) {
+    http_response_code(403);
+    exit('Bạn không có quyền chỉnh sửa policy.');
+}
+
 // Toggle active/inactive
 if (isset($_GET['toggle'])) {
     $id = (int)$_GET['toggle'];
@@ -35,12 +43,15 @@ $sql = "
 $policies = $pdo->query($sql)->fetchAll();
 
 $pageTitle = 'Policies';
+$activeMenu = 'policies';
 require_once __DIR__ . '/../includes/layout_header.php';
 ?>
 
 <div class="page-header">
     <h1>DLP Policies</h1>
+    <?php if ($canEditPolicy): ?>
     <a href="policy_form.php" class="btn btn-primary">+ Tạo Policy mới</a>
+    <?php endif; ?>
 </div>
 
 <table class="data-table">
@@ -62,9 +73,14 @@ require_once __DIR__ . '/../includes/layout_header.php';
         <?php foreach ($policies as $p): ?>
         <tr>
             <td>
-                <a href="?toggle=<?= $p['id'] ?>">
-                    <span class="status-dot <?= $p['is_active'] ? 'status-online' : 'status-offline' ?>"></span>
+                <?php if ($canEditPolicy): ?>
+                <a href="?toggle=<?= $p['id'] ?>" title="Đổi trạng thái policy">
+                <?php endif; ?>
+                    <span class="dot <?= $p['is_active'] ? 'dot-online' : 'dot-offline' ?>"></span>
+                    <?= $p['is_active'] ? 'Bật' : 'Tắt' ?>
+                <?php if ($canEditPolicy): ?>
                 </a>
+                <?php endif; ?>
             </td>
             <td><strong><?= h($p['name']) ?></strong><br><small style="color:#888;"><?= h($p['description']) ?></small></td>
             <td>
@@ -81,8 +97,12 @@ require_once __DIR__ . '/../includes/layout_header.php';
             <td><?= $p['exception_count'] ?></td>
             <td><?= format_datetime($p['updated_at']) ?></td>
             <td>
+                <?php if ($canEditPolicy): ?>
                 <a href="policy_form.php?id=<?= $p['id'] ?>">Edit</a> |
                 <a href="?delete=<?= $p['id'] ?>" onclick="return confirm('Xóa policy này?')">Delete</a>
+                <?php else: ?>
+                <a href="policy_form.php?id=<?= $p['id'] ?>" class="btn btn-secondary btn-sm">View</a>
+                <?php endif; ?>
             </td>
         </tr>
         <?php endforeach; ?>
