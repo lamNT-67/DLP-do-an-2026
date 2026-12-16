@@ -4,6 +4,13 @@ require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/helpers.php';
 
 $policyId = isset($_GET['id']) ? (int)$_GET['id'] : null;
+$canEditPolicy = admin_can('policies', 'edit');
+
+// Read-only accounts may view existing policies, never create or save them.
+if (!$canEditPolicy && ($policyId <= 0 || $_SERVER['REQUEST_METHOD'] === 'POST')) {
+    http_response_code(403);
+    exit('Bạn không có quyền chỉnh sửa hoặc tạo policy.');
+}
 $error = '';
 
 $exitPointLabels = [
@@ -28,7 +35,16 @@ $exitPointLabels = [
 $groups = $pdo->query("SELECT id, name FROM groups ORDER BY name")->fetchAll();
 $devices = $pdo->query("SELECT id, hostname, ip_address FROM devices ORDER BY hostname")->fetchAll();
 $fileTypes = $pdo->query("SELECT id, extension, category, always_block_regardless_content FROM dlp_file_types ORDER BY category, extension")->fetchAll();
-$contentRules = $pdo->query("SELECT id, rule_name, category, severity FROM content_rules WHERE is_active = 1 ORDER BY category, rule_name")->fetchAll();
+// Include already assigned rules even if they have since been deactivated.
+$stmt = $pdo->prepare("
+    SELECT id, rule_name, category, severity, is_active FROM content_rules
+    WHERE is_active = 1 OR id IN (
+        SELECT content_rule_id FROM dlp_policy_content_rules WHERE policy_id = ?
+    )
+    ORDER BY category, rule_name
+");
+$stmt->execute([$policyId]);
+$contentRules = $stmt->fetchAll();
 
 // Gom file types theo category de hien thi
 $fileTypesByCategory = [];
@@ -174,7 +190,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $allowedFilesText = implode("\n", $allowedFiles);
 }
 
-$pageTitle = $policyId ? 'Sửa Policy' : 'Tạo Policy mới';
+$pageTitle = $canEditPolicy ? ($policyId ? 'Sửa Policy' : 'Tạo Policy mới') : 'Xem Policy';
+$activeMenu = 'policies';
 require_once __DIR__ . '/../includes/layout_header.php';
 ?>
 
@@ -184,7 +201,13 @@ require_once __DIR__ . '/../includes/layout_header.php';
 
 <?php if ($error): ?><div class="alert alert-error"><?= h($error) ?></div><?php endif; ?>
 
+<?php if ($canEditPolicy): ?>
 <form method="POST">
+<?php else: ?>
+<div class="policy-readonly">
+    <p class="policy-readonly-notice">Chế độ chỉ xem — tài khoản của bạn không có quyền chỉnh sửa policy.</p>
+    <fieldset disabled class="policy-readonly-fields">
+<?php endif; ?>
 
     <div class="form-section">
         <h3>Thông tin chung</h3>
@@ -287,7 +310,7 @@ require_once __DIR__ . '/../includes/layout_header.php';
             <tr>
                 <td><input type="checkbox" name="content_rules[]" value="<?= $cr['id'] ?>"
                     <?= in_array($cr['id'], $selectedContentRules) ? 'checked' : '' ?>></td>
-                <td><?= h($cr['rule_name']) ?></td>
+                <td><?= h($cr['rule_name']) ?><?= !$cr['is_active'] ? ' (Inactive)' : '' ?></td>
                 <td><?= h($cr['category']) ?></td>
                 <td><span class="badge <?= severity_badge_class($cr['severity']) ?>"><?= h($cr['severity']) ?></span></td>
             </tr>
@@ -310,10 +333,17 @@ require_once __DIR__ . '/../includes/layout_header.php';
         </div>
     </div>
 
+<?php if ($canEditPolicy): ?>
     <button type="submit" class="btn btn-primary">Lưu Policy</button>
     <a href="policies.php" class="btn">Hủy</a>
 </form>
+<?php else: ?>
+    </fieldset>
+    <a href="policies.php" class="btn btn-secondary">Quay lại Policies</a>
+</div>
+<?php endif; ?>
 
+<?php if ($canEditPolicy): ?>
 <script>
 function toggleTarget() {
     const type = document.querySelector('input[name="target_type"]:checked').value;
@@ -321,5 +351,6 @@ function toggleTarget() {
     document.getElementById('targetDeviceBox').style.display = type === 'DEVICE' ? 'block' : 'none';
 }
 </script>
+<?php endif; ?>
 
 <?php require_once __DIR__ . '/../includes/layout_footer.php'; ?>
